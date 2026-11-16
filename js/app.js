@@ -1,6 +1,7 @@
 document.addEventListener('DOMContentLoaded', function () {
     // turn on materialize stuff (menus, modals, selects, collapsibles)
     M.AutoInit();
+    nameSelectInputs();
 
     // online/offline status pill (every page)
     initNetworkStatus();
@@ -202,6 +203,19 @@ function setSelectValue(el, value) {
     }
     el.value = value;
     M.FormSelect.init(el);
+    nameSelectInputs();
+}
+
+// Materialize builds a visible text box for each dropdown without an id or
+// name. Give each one a name so the browser doesn't warn about it.
+function nameSelectInputs() {
+    document.querySelectorAll('.select-wrapper').forEach(function (wrapper) {
+        var select = wrapper.querySelector('select');
+        var input = wrapper.querySelector('input.select-dropdown');
+        if (select && input && select.id) {
+            input.name = select.id + '-display';
+        }
+    });
 }
 
 function resetReportForm(form) {

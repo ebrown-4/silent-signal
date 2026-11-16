@@ -94,7 +94,7 @@
                                     <option>Community Concerns</option>
                                     <option>Other</option>
                                 </select>
-                                <label>Category</label>
+                                <label for="category">Category</label>
                             </div>
 
                             <div class="input-field col s12 m6">
@@ -104,7 +104,7 @@
                                     <option>Missouri</option>
                                     <option>Oklahoma</option>
                                 </select>
-                                <label>State</label>
+                                <label for="state">State</label>
                             </div>
 
                             <div class="input-field col s12 m6">
@@ -118,13 +118,13 @@
                             </div>
 
                             <div class="file-field input-field col s12">
-                                <div class="btn"><span>Image</span><input type="file"></div>
-                                <div class="file-path-wrapper"><input class="file-path" type="text"
+                                <div class="btn"><span>Image</span><input id="image" name="image" type="file" accept="image/*"></div>
+                                <div class="file-path-wrapper"><input id="image-path" name="image-path" class="file-path" type="text"
                                         placeholder="Upload an image (optional)"></div>
                             </div>
 
                             <div class="col s12">
-                                <label><input type="checkbox" class="filled-in" required><span>I agree to the community
+                                <label><input id="agree" name="agree" type="checkbox" class="filled-in" required><span>I agree to the community
                                         guidelines</span></label>
                             </div>
                         </div>
