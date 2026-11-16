@@ -1,0 +1,23 @@
+rules_version = '2';
+
+// Silent Signal - Firestore security rules
+// Paste these into Firebase Console > Firestore Database > Rules.
+// There are no user accounts, so anyone can read reports. Writes must use
+// the same ID as the document and stay within simple size limits.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /reports/{reportId} {
+      allow read: if true;
+
+      allow create, update: if request.resource.data.id == reportId
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 120
+        && request.resource.data.story is string
+        && request.resource.data.story.size() <= 5000
+        && request.resource.data.ownerId is string;
+
+      allow delete: if true;
+    }
+  }
+}

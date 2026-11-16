@@ -5,7 +5,8 @@ document.addEventListener('DOMContentLoaded', function () {
     // online/offline status pill (every page)
     initNetworkStatus();
 
-    // draft saving + offline submit queue (submit page)
+    // draft saving (submit page). Saving reports to Firebase/IndexedDB
+    // is handled in js/reports.js and js/data.js.
     initReportForm();
 
     // boost buttons
@@ -166,10 +167,11 @@ function initNetworkStatus() {
     window.addEventListener('offline', update);
 }
 
-// ================= Drafts & offline submit queue =================
+// ================= Drafts =================
 
+// Unfinished form text is kept in localStorage so it survives a reload.
+// Finished reports are stored in IndexedDB and Firebase (see js/data.js).
 var DRAFT_KEY = 'silent-signal-draft';
-var OUTBOX_KEY = 'silent-signal-outbox';
 
 // localStorage helpers with error handling
 function readJson(key) {
@@ -253,7 +255,12 @@ function updateNameField() {
     document.getElementById('display-name').required = isNamed();
     var submitButton = document.getElementById('submit-report');
     if (submitButton) {
-        submitButton.textContent = isNamed() ? 'Preview Named Report' : 'Preview Anonymous Report';
+        var form = document.getElementById('report-form');
+        if (form && form.dataset.editingId) {
+            submitButton.textContent = 'Update Report';
+        } else {
+            submitButton.textContent = isNamed() ? 'Submit Named Report' : 'Submit Anonymous Report';
+        }
     }
 }
 
@@ -263,60 +270,6 @@ function isNamed() {
     return !!(named && named.checked);
 }
 
-// Use textContent for user-written titles, not HTML.
-function renderSavedReports() {
-    var list = document.getElementById('saved-reports');
-    if (!list) return;
-    list.replaceChildren();
-    var outbox = readJson(OUTBOX_KEY);
-    if (!Array.isArray(outbox)) outbox = [];
-    if (!outbox.length) {
-        var empty = document.createElement('li');
-        empty.className = 'collection-item';
-        empty.textContent = 'No offline reports saved.';
-        list.appendChild(empty);
-    }
-    outbox.forEach(function (report, index) {
-        var item = document.createElement('li');
-        item.className = 'collection-item';
-        var title = document.createElement('p');
-        title.textContent = report.title || 'Untitled report';
-        item.appendChild(title);
-        var open = document.createElement('button');
-        open.type = 'button';
-        open.className = 'btn-flat';
-        open.textContent = 'Open';
-        open.addEventListener('click', function () {
-            document.getElementById('title').value = report.title || '';
-            document.getElementById('story').value = report.story || '';
-            document.getElementById('city').value = report.city || '';
-            var named = report.postAs && report.postAs !== 'anonymous';
-            document.getElementById('post-named').checked = !!named;
-            document.getElementById('post-anon').checked = !named;
-            document.getElementById('display-name').value = named ? report.postAs : '';
-            setSelectValue(document.getElementById('category'), report.category || '');
-            setSelectValue(document.getElementById('state'), report.state || '');
-            updateNameField();
-            M.updateTextFields();
-            M.textareaAutoResize(document.getElementById('story'));
-            document.getElementById('title').focus();
-        });
-        var remove = document.createElement('button');
-        remove.type = 'button';
-        remove.className = 'btn-flat';
-        remove.textContent = 'Delete';
-        remove.addEventListener('click', function () {
-            var current = readJson(OUTBOX_KEY);
-            if (!Array.isArray(current)) return;
-            current.splice(index, 1);
-            if (writeJson(OUTBOX_KEY, current)) renderSavedReports();
-            else M.toast({ html: 'Could not delete the saved report; check browser storage permissions.' });
-        });
-        item.append(open, remove);
-        list.appendChild(item);
-    });
-}
-
 function initReportForm() {
     var form = document.getElementById('report-form');
     if (!form) return;
@@ -324,11 +277,10 @@ function initReportForm() {
     var saveButton = document.getElementById('save-draft');
     var anonRadio = document.getElementById('post-anon');
     var namedRadio = document.getElementById('post-named');
-    renderSavedReports();
     document.getElementById('delete-draft').addEventListener('click', function () {
         resetReportForm(form);
         clearDraft();
-        M.toast({ html: 'Draft cleared from this browser. Saved offline reports are managed separately below.' });
+        M.toast({ html: 'Draft cleared from this browser.' });
     });
 
     if (anonRadio) {
@@ -369,71 +321,7 @@ function initReportForm() {
                 : 'No draft saved. Add text and check browser storage permissions.' });
         });
     }
-
-    // submit: post when online, queue when offline
-    form.addEventListener('submit', function (e) {
-        e.preventDefault();
-
-        // if "Show my name" is picked, a name is needed
-        if (isNamed() && !document.getElementById('display-name').value.trim()) {
-            M.toast({ html: 'Add a name or choose to post anonymously' });
-            return;
-        }
-
-        // safety screening: slurs are blocked, name-calling gets a warning
-        var flagged = screenContent([
-            document.getElementById('title').value,
-            document.getElementById('story').value,
-            isNamed() ? document.getElementById('display-name').value : ''
-        ]);
-        if (flagged && flagged.level === 'block') {
-            showBlockModal();
-            return;
-        }
-        if (flagged && flagged.level === 'warn') {
-            M.toast({ html: 'Please keep posts respectful - describe the situation, not the people' });
-        }
-
-        var postedAs = isNamed() ? document.getElementById('display-name').value.trim() : 'anonymous';
-
-        if (navigator.onLine) {
-            saveDraft();
-            M.toast({ html: 'Report preview only; nothing was published. Your form stays here to edit.' });
-        } else {
-            var draft = saveDraft();
-            var outbox = readJson(OUTBOX_KEY);
-            if (!Array.isArray(outbox)) outbox = [];
-            outbox.push({
-                title: draft.title,
-                category: draft.category,
-                story: draft.story,
-                state: draft.state,
-                city: draft.city,
-                postAs: postedAs,
-                queuedAt: new Date().toISOString()
-            });
-            if (!writeJson(OUTBOX_KEY, outbox)) {
-                M.toast({ html: 'Could not save offline. Your text is still in the form; copy it before leaving.' });
-                return;
-            }
-            clearDraft();
-            M.toast({ html: 'Saved offline in this browser. Nothing will be published automatically in this prototype.' });
-            resetReportForm(form);
-            renderSavedReports();
-        }
-    });
 }
-
-// Keep saved reports on reconnect. A real submission API must acknowledge
-// delivery before an outbox entry can safely be deleted.
-window.addEventListener('online', function () {
-    var outbox = readJson(OUTBOX_KEY);
-    if (Array.isArray(outbox) && outbox.length > 0) {
-        M.toast({ html: 'Back online. Saved reports are still on this browser; no publishing service is connected yet.' });
-    } else {
-        M.toast({ html: 'You are back online!' });
-    }
-});
 
 // ---- Service Worker registration ----
 // Register sw.js so the app shell can be cached for offline use.

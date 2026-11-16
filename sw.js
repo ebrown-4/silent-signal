@@ -4,7 +4,7 @@
  */
 
 // Versioned cache name - bump this when app shell files change
-const CACHE_NAME = 'silent-signal-v8';
+const CACHE_NAME = 'silent-signal-v9';
 
 // Application shell: the files needed to open and run the main interface
 const APP_SHELL = [
@@ -16,6 +16,9 @@ const APP_SHELL = [
   './offline.html',
   './css/style.css',
   './js/app.js',
+  './js/reports.js',          // report forms, lists, and sync messages
+  './js/data.js',             // Firebase + IndexedDB storage and sync
+  './js/firebase-config.js',  // Firebase project settings
   './manifest.json',
   './vendor/materialize.min.css',
   './vendor/materialize.min.js',
@@ -37,7 +40,10 @@ const APP_SHELL = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-192.png',
-  './icons/icon-maskable-512.png'
+  './icons/icon-maskable-512.png',
+  // Firebase SDK (saved locally so the app can start offline)
+  './vendor/firebase/firebase-app.js',
+  './vendor/firebase/firebase-firestore.js'
 ];
 
 // Install: save the application shell into Cache Storage,
@@ -84,6 +90,13 @@ self.addEventListener('activate', (event) => {
 // GET requests only; failed page navigations get the offline page.
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') {
+    return;
+  }
+
+  // Let Firestore's own network traffic (and other outside sites) go
+  // straight to the network. Only this app's files go through the cache.
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) {
     return;
   }
 

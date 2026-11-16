@@ -57,7 +57,7 @@
         </div>
 
         <h4 class="section-title">Recent stories</h4>
-        <p>Sample stories for the prototype. Reports are not published to a live community yet.</p>
+        <p id="live-status" role="status" aria-live="polite">Loading community reports...</p>
 
         <!-- category chips -->
         <div class="chip active">All</div>
@@ -69,7 +69,12 @@
         <div class="chip">Abuse</div>
         <div class="chip">Community Concerns</div>
         <div class="chip">Other</div>
-        <p id="feed-empty" role="status" hidden>No sample stories in this category yet.</p>
+        <p id="feed-empty" role="status" hidden>No stories in this category yet.</p>
+
+        <!-- community reports from Firebase / IndexedDB (filled in by js/reports.js) -->
+        <div id="live-reports"></div>
+
+        <h5 class="sample-title">Sample stories</h5>
 
         <!-- posts -->
         <div class="post">
@@ -132,6 +137,8 @@
 
     <script src="vendor/materialize.min.js"></script>
     <script src="js/app.js"></script>
+    <!-- Firebase + IndexedDB storage and sync -->
+    <script type="module" src="js/reports.js"></script>
 </body>
 
 </html>
