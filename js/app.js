@@ -30,7 +30,9 @@ document.addEventListener('DOMContentLoaded', function () {
             var category = chip.textContent.trim();
             var visibleCount = 0;
             document.querySelectorAll('.post').forEach(function (post) {
-                var postCategory = post.querySelector('.post-info').textContent.split('|')[0].trim();
+                var info = post.querySelector('.post-info');
+                if (!info) return; // empty-state cards are always shown
+                var postCategory = info.textContent.split('|')[0].trim();
                 var visible = category === 'All' || category === postCategory;
                 post.hidden = !visible;
                 if (visible) visibleCount++;
@@ -171,8 +173,13 @@ function initNetworkStatus() {
 // ================= Drafts =================
 
 // Unfinished form text is kept in localStorage so it survives a reload.
-// Finished reports are stored in IndexedDB and Firebase (see js/data.js).
-var DRAFT_KEY = 'silent-signal-draft';
+// Each signed-in user has their own draft key, so one person's draft is
+// never shown to another account. Finished reports are stored in
+// IndexedDB and Firebase (see js/data.js).
+function draftKey() {
+    var user = window.SilentSignalUser;
+    return user ? 'silent-signal-draft-' + user.uid : null;
+}
 
 // localStorage helpers with error handling
 function readJson(key) {
@@ -219,6 +226,7 @@ function nameSelectInputs() {
 }
 
 function resetReportForm(form) {
+    if (!form) return;
     form.reset();
     M.updateTextFields();
     setSelectValue(document.getElementById('category'), '');
@@ -229,9 +237,10 @@ function resetReportForm(form) {
 // Save whatever is currently typed into the report form.
 // An empty form clears the draft instead of saving it.
 function saveDraft() {
+    var key = draftKey();
     var title = document.getElementById('title');
     var story = document.getElementById('story');
-    if (!title || !story) return null;
+    if (!key || !title || !story) return null;
 
     var draft = {
         title: title.value,
@@ -249,16 +258,38 @@ function saveDraft() {
         return draft;
     }
 
-    writeJson(DRAFT_KEY, draft);
+    writeJson(key, draft);
     return draft;
 }
 
 function clearDraft() {
+    var key = draftKey();
+    if (!key) return;
     try {
-        localStorage.removeItem(DRAFT_KEY);
+        localStorage.removeItem(key);
     } catch (error) {
         console.warn('[Silent Signal] Could not clear draft:', error);
     }
+}
+
+// Called by js/reports.js after the user is known
+function restoreDraft() {
+    var key = draftKey();
+    var form = document.getElementById('report-form');
+    if (!key || !form || form.dataset.editingId) return;
+    var draft = readJson(key);
+    if (!draft || !(draft.title || draft.story)) return;
+    document.getElementById('title').value = draft.title || '';
+    document.getElementById('city').value = draft.city || '';
+    document.getElementById('story').value = draft.story || '';
+    document.getElementById('display-name').value = draft.displayName || '';
+    document.getElementById('post-named').checked = draft.postAs === 'named';
+    document.getElementById('post-anon').checked = draft.postAs !== 'named';
+    setSelectValue(document.getElementById('category'), draft.category || '');
+    setSelectValue(document.getElementById('state'), draft.state || '');
+    updateNameField();
+    M.updateTextFields();
+    M.toast({ html: 'Your unfinished draft was restored.' });
 }
 
 // Show or hide the display-name field based on the chosen option.
@@ -294,51 +325,191 @@ function initReportForm() {
     document.getElementById('delete-draft').addEventListener('click', function () {
         resetReportForm(form);
         clearDraft();
-        M.toast({ html: 'Draft cleared from this browser.' });
+        M.toast({ html: 'Draft cleared.' });
     });
 
-    if (anonRadio) {
-        anonRadio.addEventListener('change', updateNameField);
-    }
-    if (namedRadio) {
-        namedRadio.addEventListener('change', updateNameField);
-    }
+    if (anonRadio) anonRadio.addEventListener('change', updateNameField);
+    if (namedRadio) namedRadio.addEventListener('change', updateNameField);
 
-    // restore a previously saved draft
-    var draft = readJson(DRAFT_KEY);
-    if (draft && (draft.title || draft.story)) {
-        document.getElementById('title').value = draft.title || '';
-        document.getElementById('city').value = draft.city || '';
-        document.getElementById('story').value = draft.story || '';
-        document.getElementById('display-name').value = draft.displayName || '';
-        if (draft.postAs === 'named' && namedRadio) {
-            namedRadio.checked = true;
-        }
-        setSelectValue(document.getElementById('category'), draft.category || '');
-        setSelectValue(document.getElementById('state'), draft.state || '');
-        updateNameField();
-        M.updateTextFields();
-        M.toast({ html: 'Draft restored' });
+    // auto-save as the user types (skipped while editing a saved report)
+    function autoSave() {
+        if (!form.dataset.editingId) saveDraft();
     }
+    form.addEventListener('input', autoSave);
+    form.addEventListener('change', autoSave);
 
-    // auto-save as the user types
-    form.addEventListener('input', saveDraft);
-    form.addEventListener('change', saveDraft);
-
-    // explicit save draft button
     if (saveButton) {
         saveButton.addEventListener('click', function () {
             var savedDraft = saveDraft();
-            var storedDraft = readJson(DRAFT_KEY);
+            var storedDraft = draftKey() ? readJson(draftKey()) : null;
             M.toast({ html: savedDraft && storedDraft
-                ? 'Draft saved in this browser (not encrypted)'
-                : 'No draft saved. Add text and check browser storage permissions.' });
+                ? 'Draft saved on this device for your account.'
+                : 'No draft saved. Add a title or story first.' });
         });
     }
 }
 
-// ---- Service Worker registration ----
-// Register sw.js so the app shell can be cached for offline use.
+// ================= Banners (install + update) =================
+
+// A small card at the bottom of the screen with one or two buttons.
+function showBanner(options) {
+    var old = document.getElementById(options.id);
+    if (old) old.remove();
+    var banner = document.createElement('div');
+    banner.id = options.id;
+    banner.className = 'app-banner';
+    banner.setAttribute('role', 'dialog');
+    banner.setAttribute('aria-live', 'polite');
+    banner.setAttribute('aria-label', options.title);
+    banner.innerHTML =
+        '<i class="material-icons banner-icon" aria-hidden="true">' + options.icon + '</i>' +
+        '<div class="banner-text"><strong></strong><span></span></div>' +
+        '<div class="banner-actions"></div>';
+    banner.querySelector('strong').textContent = options.title;
+    banner.querySelector('.banner-text span').textContent = options.text;
+    var actions = banner.querySelector('.banner-actions');
+    if (options.secondary) {
+        var later = document.createElement('button');
+        later.type = 'button';
+        later.className = 'btn-flat';
+        later.textContent = options.secondary;
+        later.addEventListener('click', function () {
+            banner.remove();
+            if (options.onSecondary) options.onSecondary();
+        });
+        actions.appendChild(later);
+    }
+    var main = document.createElement('button');
+    main.type = 'button';
+    main.className = 'btn';
+    main.textContent = options.primary;
+    main.addEventListener('click', function () {
+        banner.remove();
+        options.onPrimary();
+    });
+    actions.appendChild(main);
+    document.body.appendChild(banner);
+    return banner;
+}
+
+// ================= Install prompt =================
+
+// The browser's install prompt is saved and shown at a good moment:
+// after the user has saved a report or visited a few pages, never on the
+// very first screen. "Not now" hides it for 14 days.
+var INSTALL_DISMISSED_KEY = 'silent-signal-install-dismissed';
+var VISITS_KEY = 'silent-signal-page-views';
+var DISMISS_DAYS = 14;
+var deferredInstallPrompt = null;
+
+function isStandalone() {
+    return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+
+function installDismissedRecently() {
+    var at = Number(localStorage.getItem(INSTALL_DISMISSED_KEY) || 0);
+    return at && (Date.now() - at) < DISMISS_DAYS * 24 * 60 * 60 * 1000;
+}
+
+function isIos() {
+    return /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.MSStream;
+}
+
+function updateInstallLinks() {
+    document.querySelectorAll('.install-link').forEach(function (link) {
+        link.hidden = !deferredInstallPrompt || isStandalone();
+    });
+}
+
+async function runInstall() {
+    if (!deferredInstallPrompt) return;
+    var promptEvent = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    updateInstallLinks();
+    promptEvent.prompt();
+    try {
+        var choice = await promptEvent.userChoice;
+        if (choice.outcome !== 'accepted') {
+            localStorage.setItem(INSTALL_DISMISSED_KEY, String(Date.now()));
+            M.toast({ html: 'No problem. You can install later from the footer link.' });
+        }
+    } catch (error) {
+        console.warn('[Silent Signal] Install prompt failed:', error);
+    }
+}
+
+function maybeOfferInstall(reason) {
+    if (isStandalone() || installDismissedRecently()) return;
+    if (document.getElementById('install-banner')) return;
+    var views = Number(localStorage.getItem(VISITS_KEY) || 0);
+    var engaged = reason === 'report-saved' || views >= 3;
+    if (!engaged) return;
+
+    if (deferredInstallPrompt) {
+        showBanner({
+            id: 'install-banner',
+            icon: 'install_mobile',
+            title: 'Install Silent Signal',
+            text: 'Add it to your home screen or desktop to open it like an app and use your reports offline.',
+            primary: 'Install',
+            secondary: 'Not now',
+            onPrimary: runInstall,
+            onSecondary: function () {
+                localStorage.setItem(INSTALL_DISMISSED_KEY, String(Date.now()));
+            }
+        });
+    } else if (isIos()) {
+        showBanner({
+            id: 'install-banner',
+            icon: 'ios_share',
+            title: 'Add Silent Signal to your Home Screen',
+            text: 'In Safari, tap the Share button, then choose Add to Home Screen.',
+            primary: 'Got it',
+            onPrimary: function () {
+                localStorage.setItem(INSTALL_DISMISSED_KEY, String(Date.now()));
+            }
+        });
+    }
+}
+
+window.addEventListener('beforeinstallprompt', function (event) {
+    event.preventDefault(); // keep it until a better moment
+    deferredInstallPrompt = event;
+    updateInstallLinks();
+    setTimeout(function () { maybeOfferInstall('visits'); }, 4000);
+});
+
+window.addEventListener('appinstalled', function () {
+    deferredInstallPrompt = null;
+    updateInstallLinks();
+    var banner = document.getElementById('install-banner');
+    if (banner) banner.remove();
+    M.toast({ html: 'Silent Signal was installed. You can open it from your home screen or apps list.' });
+});
+
+window.addEventListener('report-saved', function () {
+    setTimeout(function () { maybeOfferInstall('report-saved'); }, 1500);
+});
+
+document.addEventListener('DOMContentLoaded', function () {
+    try {
+        localStorage.setItem(VISITS_KEY, String(Number(localStorage.getItem(VISITS_KEY) || 0) + 1));
+    } catch (error) { /* storage blocked */ }
+    document.querySelectorAll('.install-link').forEach(function (link) {
+        link.addEventListener('click', function (event) {
+            event.preventDefault();
+            runInstall();
+        });
+    });
+    updateInstallLinks();
+    if (isIos()) setTimeout(function () { maybeOfferInstall('visits'); }, 4000);
+});
+
+// ================= Service worker =================
+
+// Register sw.js so the app shell is cached for offline use. When a new
+// version is ready, the user chooses when to refresh, so a page is never
+// switched to new files in the middle of their work.
 async function registerServiceWorker() {
     if (!('serviceWorker' in navigator)) {
         console.log('[Silent Signal] Service workers are not supported in this browser.');
@@ -346,19 +517,61 @@ async function registerServiceWorker() {
     }
 
     try {
-        const registration = await navigator.serviceWorker.register('./sw.js');
+        var registration = await navigator.serviceWorker.register('./sw.js');
         console.log('[Silent Signal] Service worker registered. Scope:', registration.scope);
 
-        registration.addEventListener('updatefound', () => {
-            console.log('[Silent Signal] A new service worker is installing...');
+        if (registration.waiting && navigator.serviceWorker.controller) {
+            offerUpdate(registration.waiting);
+        }
+
+        registration.addEventListener('updatefound', function () {
+            var worker = registration.installing;
+            if (!worker) return;
+            worker.addEventListener('statechange', function () {
+                if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+                    offerUpdate(worker);
+                } else if (worker.state === 'activated' && !navigator.serviceWorker.controller) {
+                    console.log('[Silent Signal] App files saved for offline use.');
+                }
+            });
         });
 
-        if (registration.active) {
-            console.log('[Silent Signal] Service worker is active and controlling this page.');
-        }
+        // check for a new version when the user comes back to the app
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'visible' && navigator.onLine) {
+                registration.update().catch(function () { /* offline */ });
+            }
+        });
     } catch (error) {
         console.error('[Silent Signal] Service worker registration failed:', error);
     }
+
+    // Reload only after the user chose Refresh on the update banner.
+    // (On the very first visit the worker also takes control, and that
+    // should not reload the page.)
+    var refreshing = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (refreshing || !updateRequested) return;
+        refreshing = true;
+        window.location.reload();
+    });
+}
+
+var updateRequested = false;
+
+function offerUpdate(worker) {
+    showBanner({
+        id: 'update-banner',
+        icon: 'system_update',
+        title: 'A new version is ready',
+        text: 'Refresh to use the latest version of Silent Signal. Your saved reports will not be affected.',
+        primary: 'Refresh',
+        secondary: 'Later',
+        onPrimary: function () {
+            updateRequested = true;
+            worker.postMessage({ type: 'SKIP_WAITING' });
+        }
+    });
 }
 
 // Wait until the page has fully loaded before registering,

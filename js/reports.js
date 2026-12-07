@@ -1,23 +1,23 @@
 /*
  * Silent Signal - report screens (create, read, update, delete)
  *
- * Uses the data layer in data.js, which decides whether a change goes to
- * Firebase (online) or waits in IndexedDB (offline). This file only handles
- * the forms, lists, buttons, and messages the user sees.
+ * Uses data.js, which saves to IndexedDB first and syncs to Firestore, and
+ * session.js, which says who is signed in. This file only handles the
+ * forms, lists, buttons, and messages the user sees.
  *
- * Helper functions such as screenContent, isNamed, saveDraft, clearDraft,
+ * Helpers such as screenContent, isNamed, clearDraft, restoreDraft,
  * resetReportForm, setSelectValue, and updateNameField come from app.js.
  */
 import {
     saveReport, deleteReport, loadReports, syncPending, pendingCount,
-    getDeviceId, isFirebaseConfigured, requestPersistentStorage
+    isFirebaseConfigured, requestPersistentStorage, activeUid
 } from './data.js';
+import { onSession, getUser } from './session.js';
 
 const toast = (html) => window.M && M.toast({ html });
 
 // ================= Small helpers =================
 
-// "2h ago" style time for the feed
 function timeAgo(iso) {
     const seconds = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
     if (seconds < 60) return 'just now';
@@ -41,33 +41,56 @@ function el(tag, className, text) {
     return node;
 }
 
-// ================= Status message =================
+function syncBadge(report) {
+    const synced = report.syncStatus === 'synced';
+    const badge = el('span', 'sync-badge ' + (synced ? 'synced' : 'pending'));
+    badge.innerHTML = '<i class="material-icons" aria-hidden="true">' + (synced ? 'cloud_done' : 'cloud_upload') + '</i>';
+    badge.appendChild(document.createTextNode(synced ? 'Synced' : 'Waiting to sync'));
+    return badge;
+}
 
-// One line that explains where data is going right now
+function loadingItem(tag, text) {
+    const node = el(tag, tag === 'li' ? 'collection-item loading-row' : 'loading-row');
+    node.innerHTML = '<span class="mini-spinner" aria-hidden="true"></span>';
+    node.appendChild(document.createTextNode(text));
+    return node;
+}
+
+// ================= Status line =================
+
 async function updateStatusLine() {
     const line = document.getElementById('sync-status');
     if (!line) return;
+    if (!getUser()) {
+        line.textContent = '';
+        return;
+    }
     const waiting = await pendingCount();
     let text;
+    let state = 'ok';
     if (!isFirebaseConfigured()) {
         text = 'Firebase is not set up yet, so reports are saved on this device only.';
+        state = 'offline';
     } else if (!navigator.onLine) {
-        text = 'You are offline. Reports are saved on this device and will sync when you reconnect.';
+        text = 'You are offline. Changes are saved on this device for your account and will sync when you reconnect.';
+        state = 'offline';
+        if (waiting > 0) text += ' ' + waiting + ' change(s) waiting.';
     } else if (waiting > 0) {
         text = waiting + ' change(s) waiting to sync with Firebase.';
+        state = 'pending';
     } else {
-        text = 'Online. All changes are saved to Firebase.';
-    }
-    if (waiting > 0 && (!navigator.onLine || !isFirebaseConfigured())) {
-        text += ' ' + waiting + ' change(s) waiting.';
+        text = 'Online. All of your changes are saved in Firebase.';
     }
     line.textContent = text;
-    line.classList.toggle('offline', !navigator.onLine || !isFirebaseConfigured());
+    line.dataset.state = state;
+    const syncButton = document.getElementById('sync-now');
+    if (syncButton) syncButton.hidden = !(waiting > 0 && navigator.onLine && isFirebaseConfigured());
 }
 
 // ================= Submit page: create / update =================
 
 let editingId = null;
+let formReady = false;
 
 function setEditing(id) {
     const form = document.getElementById('report-form');
@@ -75,10 +98,11 @@ function setEditing(id) {
     editingId = id;
     form.dataset.editingId = id || '';
     if (cancel) cancel.hidden = !id;
+    const banner = document.getElementById('editing-banner');
+    if (banner) banner.hidden = !id;
     window.updateNameField(); // also resets the submit button text
 }
 
-// Read the form into a plain object
 function readForm() {
     return {
         title: document.getElementById('title').value.trim(),
@@ -90,7 +114,6 @@ function readForm() {
     };
 }
 
-// Put a saved report back into the form for editing
 function fillForm(report) {
     document.getElementById('title').value = report.title || '';
     document.getElementById('story').value = report.story || '';
@@ -99,6 +122,7 @@ function fillForm(report) {
     document.getElementById('post-named').checked = !!named;
     document.getElementById('post-anon').checked = !named;
     document.getElementById('display-name').value = named ? report.postAs : '';
+    document.getElementById('agree').checked = true; // agreed when the report was first saved
     window.setSelectValue(document.getElementById('category'), report.category || '');
     window.setSelectValue(document.getElementById('state'), report.state || '');
     M.updateTextFields();
@@ -107,7 +131,8 @@ function fillForm(report) {
 
 function initReportForm() {
     const form = document.getElementById('report-form');
-    if (!form) return;
+    if (!form || formReady) return;
+    formReady = true;
 
     const cancel = document.getElementById('cancel-edit');
     if (cancel) {
@@ -115,12 +140,16 @@ function initReportForm() {
             window.resetReportForm(form);
             window.clearDraft();
             setEditing(null);
-            toast('Edit cancelled');
+            toast('Edit cancelled. Nothing was changed.');
         });
     }
 
     form.addEventListener('submit', async (event) => {
         event.preventDefault();
+        if (!getUser()) {
+            toast('Please sign in to save reports.');
+            return;
+        }
         const button = document.getElementById('submit-report');
 
         if (window.isNamed() && !document.getElementById('display-name').value.trim()) {
@@ -128,7 +157,7 @@ function initReportForm() {
             return;
         }
 
-        // Same safety screening as before: slurs are blocked, name-calling gets a warning
+        // Safety screening: slurs are blocked, name-calling gets a warning
         const fields = readForm();
         const flagged = window.screenContent([fields.title, fields.story, window.isNamed() ? fields.postAs : '']);
         if (flagged && flagged.level === 'block') {
@@ -140,92 +169,114 @@ function initReportForm() {
         }
 
         button.disabled = true;
+        button.textContent = 'Saving...';
         const wasEditing = Boolean(editingId);
+        const uid = activeUid();
         try {
             const result = await saveReport(fields, editingId);
+            if (uid !== activeUid()) return; // signed out while saving
             window.clearDraft();
             window.resetReportForm(form);
             setEditing(null);
 
             const verb = wasEditing ? 'updated' : 'saved';
             if (result.synced) {
-                toast('Report ' + verb + ' in Firebase');
+                toast('Report ' + verb + ' and synced to Firebase.');
             } else if (result.error) {
-                toast('Could not reach Firebase (' + result.error + '). Report ' + verb + ' on this device and will sync later.');
+                toast('Report ' + verb + ' on this device. Sync will retry: ' + result.error);
             } else if (!isFirebaseConfigured()) {
                 toast('Report ' + verb + ' on this device. Firebase is not set up yet.');
             } else {
                 toast('You are offline. Report ' + verb + ' on this device and will sync when you reconnect.');
             }
+            window.dispatchEvent(new CustomEvent('report-saved'));
         } catch (error) {
-            // IndexedDB itself failed (private mode, storage full, etc.)
             console.error('[Silent Signal] Save failed:', error);
-            toast('Could not save the report. Your text is still in the form; please try again.');
+            toast('Could not save the report: ' + error.message + ' Your text is still in the form.');
         } finally {
             button.disabled = false;
+            window.updateNameField();
             renderMyReports();
         }
     });
+
+    const syncButton = document.getElementById('sync-now');
+    if (syncButton) {
+        syncButton.addEventListener('click', () => runSync('manual'));
+    }
 }
 
 // ================= Submit page: read / update / delete list =================
 
+let renderToken = 0;
+
 async function renderMyReports() {
     const list = document.getElementById('my-reports');
     if (!list) return;
+    const token = ++renderToken;
+
+    if (!getUser()) {
+        list.replaceChildren();
+        updateStatusLine();
+        return;
+    }
+
+    if (!list.children.length || list.dataset.empty === 'loading') {
+        list.dataset.empty = 'loading';
+        list.replaceChildren(loadingItem('li', navigator.onLine ? 'Loading your reports from Firebase...' : 'Loading your saved reports...'));
+    }
 
     let data;
     try {
         data = await loadReports();
     } catch (error) {
         console.error('[Silent Signal] Could not read reports:', error);
-        list.replaceChildren(el('li', 'collection-item', 'Could not load saved reports from this browser.'));
+        if (token === renderToken) list.replaceChildren(el('li', 'collection-item', 'Could not load your saved reports. ' + error.message));
         return;
     }
-    if (data.error) {
-        toast('Showing reports saved on this device. ' + data.error);
-    }
-
-    const deviceId = getDeviceId();
-    const mine = data.reports.filter((r) => r.ownerId === deviceId);
+    if (token !== renderToken || data.stale || !getUser()) return;
+    if (data.error) toast('Showing reports saved on this device. ' + data.error);
 
     list.replaceChildren();
-    if (!mine.length) {
-        list.appendChild(el('li', 'collection-item', 'You have not submitted any reports from this browser yet.'));
+    list.dataset.empty = data.reports.length ? '' : 'yes';
+    if (!data.reports.length) {
+        list.appendChild(el('li', 'collection-item empty-row', 'You have not saved any reports yet. Fill out the form above to add your first one.'));
     }
 
-    mine.forEach((report) => {
+    data.reports.forEach((report) => {
         const item = el('li', 'collection-item my-report');
+        item.dataset.id = report.id;
 
         const text = el('div', 'my-report-text');
         text.appendChild(el('p', 'my-report-title', report.title || 'Untitled report'));
         text.appendChild(el('span', 'post-info', (report.category || 'Other') + ' | ' + placeText(report) + ' | ' + authorText(report)));
-        const badge = el('span', 'sync-badge ' + report.syncStatus,
-            report.syncStatus === 'synced' ? 'Synced' : 'Waiting to sync');
-        text.appendChild(badge);
+        text.appendChild(syncBadge(report));
 
         const buttons = el('div', 'my-report-actions');
         const edit = el('button', 'btn-flat', 'Edit');
         edit.type = 'button';
+        edit.setAttribute('aria-label', 'Edit ' + (report.title || 'report'));
         edit.addEventListener('click', () => {
             fillForm(report);
             setEditing(report.id);
-            document.getElementById('title').focus();
+            document.getElementById('report-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+            document.getElementById('title').focus({ preventScroll: true });
             toast('Editing your report. Make changes, then choose Update Report.');
         });
 
-        const remove = el('button', 'btn-flat', 'Delete');
+        const remove = el('button', 'btn-flat delete-btn', 'Delete');
         remove.type = 'button';
+        remove.setAttribute('aria-label', 'Delete ' + (report.title || 'report'));
         remove.addEventListener('click', async () => {
-            if (!window.confirm('Delete this report? This cannot be undone.')) return;
+            if (!window.confirm('Delete "' + (report.title || 'this report') + '"? This cannot be undone.')) return;
             try {
                 const result = await deleteReport(report.id);
                 if (editingId === report.id) {
                     window.resetReportForm(document.getElementById('report-form'));
                     setEditing(null);
                 }
-                if (result.synced) toast('Report deleted from Firebase');
-                else if (result.error) toast('Deleted on this device. Firebase will be updated later (' + result.error + ').');
+                if (result.synced) toast('Report deleted from Firebase.');
+                else if (result.error) toast('Deleted on this device. Firebase will be updated later: ' + result.error);
                 else toast('Deleted on this device. Firebase will be updated when you reconnect.');
             } catch (error) {
                 console.error('[Silent Signal] Delete failed:', error);
@@ -242,27 +293,49 @@ async function renderMyReports() {
     updateStatusLine();
 }
 
-// ================= Feed page: read =================
+// ================= Feed page: the user's own reports =================
+
+let feedToken = 0;
 
 async function renderFeed() {
     const container = document.getElementById('live-reports');
     if (!container) return;
+    const token = ++feedToken;
+    const note = document.getElementById('live-status');
+
+    if (!getUser()) {
+        container.replaceChildren();
+        if (note) note.textContent = '';
+        return;
+    }
+
+    if (!container.children.length) {
+        container.replaceChildren(loadingItem('p', 'Loading your reports...'));
+    }
 
     let data;
     try {
         data = await loadReports();
     } catch (error) {
         console.error('[Silent Signal] Could not read reports:', error);
-        container.replaceChildren(el('p', 'live-note', 'Could not load community reports.'));
+        if (token === feedToken) container.replaceChildren(el('p', 'live-note', 'Could not load your reports.'));
         return;
     }
+    if (token !== feedToken || data.stale || !getUser()) return;
 
     container.replaceChildren();
-    const note = document.getElementById('live-status');
     if (note) {
-        if (data.source === 'firebase') note.textContent = 'Community reports are loaded from Firebase.';
+        if (data.source === 'firebase') note.textContent = 'Your reports are loaded from Firebase.';
         else if (!isFirebaseConfigured()) note.textContent = 'Firebase is not set up yet. Showing reports saved on this device.';
-        else note.textContent = 'Offline: showing reports saved on this device.';
+        else if (!navigator.onLine) note.textContent = 'Offline: showing the reports saved on this device for your account.';
+        else note.textContent = 'Showing reports saved on this device. Firebase could not be reached.';
+    }
+
+    if (!data.reports.length) {
+        const empty = el('div', 'post empty-post');
+        empty.innerHTML = '<div><h5>No reports yet</h5><p>Your reports will show here after you submit one.</p>' +
+            '<div class="actions"><a href="submit.html">Submit a report</a></div></div>';
+        container.appendChild(empty);
     }
 
     data.reports.forEach((report) => {
@@ -272,102 +345,82 @@ async function renderFeed() {
             (report.category || 'Other') + ' | ' + placeText(report) + ' | ' + timeAgo(report.createdAt) + ' | ' + authorText(report)));
         body.appendChild(el('h5', '', report.title || 'Untitled report'));
         body.appendChild(el('p', '', report.story || ''));
-        if (report.syncStatus !== 'synced') {
-            body.appendChild(el('span', 'sync-badge pending', 'Waiting to sync'));
-        }
+        body.appendChild(syncBadge(report));
         post.appendChild(body);
         container.appendChild(post);
     });
 
-    // Re-apply the selected category chip to the new posts
     const active = document.querySelector('.chip.active');
     if (active) active.click();
 }
 
-// ================= Online / offline events =================
+// ================= Sync + online / offline events =================
 
 function redraw() {
     renderMyReports();
     renderFeed();
 }
 
-window.addEventListener('offline', () => {
-    toast('You are offline. Changes will be saved on this device and synced when you reconnect.');
-    updateStatusLine();
-});
-
-window.addEventListener('online', async () => {
-    updateStatusLine();
-    if (!isFirebaseConfigured()) {
-        toast('You are back online.');
-        return;
-    }
+async function runSync(reason) {
+    if (!getUser() || !isFirebaseConfigured()) return;
     const waiting = await pendingCount();
     if (!waiting) {
-        toast('You are back online.');
+        if (reason === 'manual') toast('Everything is already synced.');
         redraw();
         return;
     }
-    toast('Back online. Syncing ' + waiting + ' offline change(s)...');
+    const line = document.getElementById('sync-status');
+    if (line) {
+        line.textContent = 'Syncing ' + waiting + ' change(s) with Firebase...';
+        line.dataset.state = 'syncing';
+    }
+    toast('Syncing ' + waiting + ' offline change(s)...');
     const result = await syncPending();
     if (result.error) {
-        toast('Sync did not finish: ' + result.error + ' Changes are still saved on this device.');
-    } else {
-        toast('Offline changes synced with Firebase (' + result.synced + ').');
+        toast('Sync did not finish: ' + result.error + ' Your changes are still saved on this device.');
+    } else if (result.synced > 0) {
+        toast(result.synced + ' change(s) synced with Firebase.');
     }
     redraw();
-});
+}
 
-// Another part of the app changed data (for example, a sync finished)
-window.addEventListener('reports-changed', () => {
+window.addEventListener('offline', () => {
+    toast('You are offline. You can keep creating, editing, and deleting reports. They will sync when you reconnect.');
     updateStatusLine();
 });
+
+window.addEventListener('online', () => {
+    updateStatusLine();
+    if (!getUser()) {
+        toast('You are back online.');
+        return;
+    }
+    toast('You are back online.');
+    runSync('online');
+});
+
+window.addEventListener('reports-changed', updateStatusLine);
 
 // ================= Start =================
 
-// The midterm version kept offline reports in localStorage. Move any of
-// those into IndexedDB once, so they get IDs and sync like everything else.
-async function migrateOldOutbox() {
-    const OLD_KEY = 'silent-signal-outbox';
-    let old;
-    try {
-        old = JSON.parse(localStorage.getItem(OLD_KEY));
-    } catch (error) {
-        old = null;
-    }
-    if (!Array.isArray(old) || !old.length) return;
-    try {
-        for (const report of old) {
-            await saveReport({
-                title: report.title || 'Untitled report',
-                category: report.category, state: report.state, city: report.city,
-                story: report.story || '', postAs: report.postAs
-            });
+requestPersistentStorage();
+
+onSession((user) => {
+    const form = document.getElementById('report-form');
+    if (user) {
+        initReportForm();
+        if (form) window.restoreDraft();
+        redraw();
+        // Pages without lists still send waiting changes
+        if (!document.getElementById('my-reports') && !document.getElementById('live-reports') && navigator.onLine) {
+            syncPending().catch((error) => console.warn('[Silent Signal] Background sync failed:', error));
         }
-        localStorage.removeItem(OLD_KEY);
-        toast('Moved ' + old.length + ' older offline report(s) into the new storage.');
-    } catch (error) {
-        console.warn('[Silent Signal] Could not move old offline reports:', error);
+    } else {
+        // Signed out: clear everything that belonged to the last user
+        if (form) {
+            window.resetReportForm(form);
+            if (formReady) setEditing(null);
+        }
+        redraw();
     }
-}
-
-async function start() {
-    requestPersistentStorage();
-    await migrateOldOutbox();
-    initReportForm();
-    renderMyReports();
-    renderFeed();
-    updateStatusLine();
-
-    // Pages without lists (About, Post) still sync waiting changes
-    if (!document.getElementById('my-reports') && !document.getElementById('live-reports') && navigator.onLine) {
-        syncPending().catch((error) => console.warn('[Silent Signal] Background sync failed:', error));
-    }
-}
-
-// app.js runs Materialize setup on DOMContentLoaded; run after it
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start);
-} else {
-    start();
-}
+});

@@ -30,6 +30,7 @@
                 <li><a href="index.html">Feed</a></li>
                 <li class="active"><a href="submit.html">Submit</a></li>
                 <li><a href="about.html">Guidelines</a></li>
+                <li class="account-nav"><a href="signin.html">Sign in</a></li>
             </ul>
         </div>
     </nav>
@@ -39,13 +40,14 @@
         <li><a href="index.html"><i class="material-icons">dynamic_feed</i>Feed</a></li>
         <li><a href="submit.html"><i class="material-icons">edit</i>Submit</a></li>
         <li><a href="about.html"><i class="material-icons">gavel</i>Guidelines</a></li>
+        <li class="account-nav"><a href="signin.html"><i class="material-icons">login</i>Sign in</a></li>
     </ul>
 
     <main>
         <div class="header">
             <div class="container">
                 <h3>Submit a Report</h3>
-                <p>No account needed. Post anonymously or show a name - your choice.</p>
+                <p>Your reports are private to your account. Post anonymously or show a name - your choice.</p>
             </div>
         </div>
 
@@ -56,12 +58,36 @@
                     <i class="material-icons">shield</i>
                     <p><strong>Protect your privacy:</strong> leave out other people's names, addresses, phone numbers,
                         or identifying details. A display name is optional and visible if you choose it.
-                        Drafts and reports are saved on this browser without encryption, and submitted reports are stored in Firebase. Use test information, not sensitive details.</p>
+                        Reports are saved privately for your account on this device and in Firebase, and only
+                        you can read them. They are not encrypted on the device, so use test information, not
+                        sensitive details.</p>
                 </div>
             </div>
 
-            <div class="card">
+            <!-- shown while Firebase checks if someone is signed in -->
+            <div class="auth-card" data-auth="loading">
+                <span class="mini-spinner" aria-hidden="true"></span>
+                <p role="status">Checking your sign-in...</p>
+            </div>
+
+            <!-- signed out -->
+            <div class="auth-card" data-auth="signed-out" hidden>
+                <i class="material-icons" aria-hidden="true">lock</i>
+                <div>
+                    <p><strong>Sign in to submit and manage reports.</strong> Each report is tied to your account,
+                        so only you can see, edit, or delete it. Once you are signed in, you can keep working
+                        offline.</p>
+                    <a href="signin.html?next=submit.html" class="btn">Sign in or create an account</a>
+                </div>
+            </div>
+
+            <div class="card" data-auth="signed-in" hidden>
                 <div class="card-content">
+                    <p class="signed-in-as">Signed in as <strong data-user-email></strong></p>
+                    <div id="editing-banner" class="editing-banner" hidden>
+                        <i class="material-icons" aria-hidden="true">edit_note</i>
+                        Editing a saved report. Choose Update Report to save, or Cancel Edit.
+                    </div>
                     <form id="report-form">
                         <div class="row">
                             <div class="col s12 post-as">
@@ -133,14 +159,20 @@
                         <button type="button" id="delete-draft" class="btn-flat">Delete Draft</button>
                         <button type="button" id="cancel-edit" class="btn-flat" hidden>Cancel Edit</button>
                         <button type="submit" id="submit-report" class="btn">Submit Anonymous Report</button>
-                        <p>When you are online, reports are saved to Firebase. When you are offline, they are saved
-                            on this device and sync automatically when the connection comes back. Images are not
-                            uploaded in this version.</p>
+                        <p class="form-note">When you are online, reports are saved to Firebase. When you are
+                            offline, they are saved on this device and sync automatically when the connection comes
+                            back. Images are not uploaded in this version.</p>
                     </form>
                     <section aria-labelledby="my-reports-title">
                         <h5 id="my-reports-title">My reports</h5>
-                        <p id="sync-status" class="sync-status" role="status" aria-live="polite"></p>
-                        <p>Reports you submitted from this browser. Use Edit to change one or Delete to remove it.</p>
+                        <div class="sync-row">
+                            <p id="sync-status" class="sync-status" role="status" aria-live="polite"></p>
+                            <button type="button" id="sync-now" class="btn-flat" hidden><i class="material-icons left">sync</i>Sync now</button>
+                        </div>
+                        <p>Every report saved to your account, on any device. Use Edit to change one or Delete to
+                            remove it. <span class="sync-badge synced"><i class="material-icons" aria-hidden="true">cloud_done</i>Synced</span>
+                            means Firebase has it. <span class="sync-badge pending"><i class="material-icons" aria-hidden="true">cloud_upload</i>Waiting to sync</span>
+                            means it is only on this device for now.</p>
                         <ul id="my-reports" class="collection"></ul>
                     </section>
                 </div>
@@ -157,7 +189,8 @@
     <footer class="page-footer nav-color">
         <div class="container">
             <p>Silent Signal - INF 654 PWA Project</p>
-            <p><a href="https://github.com/ebrown-4/silent-signal">GitHub Repository</a></p>
+            <p><a href="https://github.com/ebrown-4/silent-signal">GitHub Repository</a>
+                <a href="#!" class="install-link" hidden>Install the app</a></p>
         </div>
         <div class="footer-copyright">
             <div class="container">© 2026 Silent Signal</div>

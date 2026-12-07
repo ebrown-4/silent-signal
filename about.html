@@ -30,6 +30,7 @@
                 <li><a href="index.html">Feed</a></li>
                 <li><a href="submit.html">Submit</a></li>
                 <li class="active"><a href="about.html">Guidelines</a></li>
+                <li class="account-nav"><a href="signin.html">Sign in</a></li>
             </ul>
         </div>
     </nav>
@@ -39,6 +40,7 @@
         <li><a href="index.html"><i class="material-icons">dynamic_feed</i>Feed</a></li>
         <li><a href="submit.html"><i class="material-icons">edit</i>Submit</a></li>
         <li><a href="about.html"><i class="material-icons">gavel</i>Guidelines</a></li>
+        <li class="account-nav"><a href="signin.html"><i class="material-icons">login</i>Sign in</a></li>
     </ul>
 
     <main>
@@ -66,13 +68,13 @@
                         <li>
                             <div class="collapsible-header"><i class="material-icons">lock</i>Privacy</div>
                             <div class="collapsible-body">
-                                <p>No account or email is required by this prototype. Anonymous is the default;
-                                    a display name is optional. A display name is not verified, and this prototype
-                                    cannot guarantee anonymity. Drafts, reports, and any display name are saved in this
-                                    browser without encryption, and submitted reports are stored in Firebase, where
-                                    anyone using the app can read them. Encrypted drafts and additional anonymity tools
-                                    remain planned. Avoid identifying details and do not use this prototype for
-                                    sensitive whistleblowing.</p>
+                                <p>You sign in with an email and password so your reports stay tied to your account.
+                                    Firebase security rules only let the signed-in owner read, change, or delete a
+                                    report, and each account gets its own storage on the device. Anonymous is the
+                                    default for how a report is labeled; a display name is optional and not verified.
+                                    Reports are not encrypted on the device, and this prototype cannot guarantee
+                                    anonymity, so avoid identifying details and do not use it for sensitive
+                                    whistleblowing. Signing out clears your reports from the screen.</p>
                             </div>
                         </li>
                         <li>
@@ -123,7 +125,8 @@
     <footer class="page-footer nav-color">
         <div class="container">
             <p>Silent Signal - INF 654 PWA Project</p>
-            <p><a href="https://github.com/ebrown-4/silent-signal">GitHub Repository</a></p>
+            <p><a href="https://github.com/ebrown-4/silent-signal">GitHub Repository</a>
+                <a href="#!" class="install-link" hidden>Install the app</a></p>
         </div>
         <div class="footer-copyright">
             <div class="container">© 2026 Silent Signal</div>

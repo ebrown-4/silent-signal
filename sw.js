@@ -1,24 +1,34 @@
 /*
  * Silent Signal - Service Worker
- * Caches the application shell so the app loads and stays useful offline.
+ *
+ * Caches the application shell (pages, CSS, JavaScript, fonts, icons, and
+ * the Firebase SDK files) so the app opens offline.
+ *
+ * What is NOT cached here: Firestore data, Firebase Authentication
+ * requests, and anything from another website. Those requests go straight
+ * to the network. Private reports are kept in IndexedDB instead (js/data.js).
  */
 
 // Versioned cache name - bump this when app shell files change
-const CACHE_NAME = 'silent-signal-v10';
+const CACHE_VERSION = 'v11';
+const CACHE_NAME = 'silent-signal-' + CACHE_VERSION;
 
-// Application shell: the files needed to open and run the main interface
+// Application shell: the files needed to open and run the app
 const APP_SHELL = [
   './',
   './index.html',
   './submit.html',
+  './signin.html',
   './post.html',
   './about.html',
   './offline.html',
   './css/style.css',
   './js/app.js',
+  './js/session.js',          // sign-in state for every page
   './js/reports.js',          // report forms, lists, and sync messages
-  './js/data.js',             // Firebase + IndexedDB storage and sync
-  './js/firebase-config.js',  // Firebase project settings
+  './js/data.js',             // IndexedDB storage and sync
+  './js/firebase.js',         // Firebase App, Auth, and Firestore setup
+  './js/firebase-config.js',  // Firebase project settings (public web config)
   './manifest.json',
   './vendor/materialize.min.css',
   './vendor/materialize.min.js',
@@ -41,110 +51,105 @@ const APP_SHELL = [
   './icons/icon-512.png',
   './icons/icon-maskable-192.png',
   './icons/icon-maskable-512.png',
-  // Firebase SDK (saved locally so the app can start offline)
   './vendor/firebase/firebase-app.js',
+  './vendor/firebase/firebase-auth.js',
   './vendor/firebase/firebase-firestore.js'
 ];
 
-// Install: save the application shell into Cache Storage,
-// and finish caching before installation completes.
-// If any file fails to cache, installation fails and the old
-// service worker keeps running.
+// Only these kinds of same-origin files may be added to the cache later
+const STATIC_DESTINATIONS = ['style', 'script', 'font', 'image', 'manifest'];
+
+// Install: download a fresh copy of every app shell file into the new cache.
+// If any file fails, installation fails and the old version keeps running.
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
-      try {
-        const cache = await caches.open(CACHE_NAME);
-        await cache.addAll(APP_SHELL);
-        console.log('[Silent Signal SW] Application shell cached successfully');
+      const cache = await caches.open(CACHE_NAME);
+      // cache: 'reload' skips the browser's HTTP cache so the new version
+      // never stores an old copy of a file
+      await cache.addAll(APP_SHELL.map((url) => new Request(url, { cache: 'reload' })));
+      console.log('[Silent Signal SW] App shell cached:', CACHE_NAME);
+
+      // The very first install can take over right away. Updates wait in
+      // the "waiting" state until the user chooses Refresh.
+      if (!self.registration.active) {
         await self.skipWaiting();
-      } catch (error) {
-        console.error('[Silent Signal SW] Install failed:', error);
-        throw error; // rethrow so installation does not complete with a broken shell
       }
     })()
   );
 });
 
-// Activate: remove outdated cache versions, keep only the current one.
+// The page sends this when the user clicks Refresh on the update banner
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
+// Activate: delete old Silent Signal caches only after the new one is ready
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      try {
-        const keys = await caches.keys();
-        const oldCaches = keys.filter(
-          (key) => key.startsWith('silent-signal-') && key !== CACHE_NAME
-        );
-        await Promise.all(oldCaches.map((key) => caches.delete(key)));
-        console.log('[Silent Signal SW] Old caches removed:', oldCaches);
-        await self.clients.claim();
-      } catch (error) {
-        console.error('[Silent Signal SW] Activation failed:', error);
-        throw error;
-      }
+      const keys = await caches.keys();
+      const oldCaches = keys.filter((key) => key.startsWith('silent-signal-') && key !== CACHE_NAME);
+      await Promise.all(oldCaches.map((key) => caches.delete(key)));
+      if (oldCaches.length) console.log('[Silent Signal SW] Old caches removed:', oldCaches);
+      await self.clients.claim();
     })()
   );
 });
 
-// Fetch: check Cache Storage first, fall back to the network.
-// GET requests only; failed page navigations get the offline page.
+// Fetch: app shell files come from the cache first, then the network.
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') {
+  const request = event.request;
+  if (request.method !== 'GET') return;
+
+  // Firestore, Firebase Authentication, and other websites are never
+  // handled or cached here, so tokens and private data stay out of
+  // Cache Storage.
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+
+  if (request.mode === 'navigate') {
+    event.respondWith(handlePage(request));
     return;
   }
 
-  // Let Firestore's own network traffic (and other outside sites) go
-  // straight to the network. Only this app's files go through the cache.
-  const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) {
-    return;
-  }
-
-  event.respondWith(
-    (async () => {
-      try {
-        // 1. Is the file already in Cache Storage?
-        const cachedResponse = await caches.match(event.request);
-        if (cachedResponse) {
-          return cachedResponse;
-        }
-
-        // 2. Not cached - try the network.
-        const networkResponse = await fetch(event.request);
-
-        // A failed page load (offline or an error page like a raw 404)
-        // should show our offline page instead of a broken browser page.
-        if (!networkResponse.ok && event.request.mode === 'navigate') {
-          const offlinePage = await caches.match('./offline.html');
-          if (offlinePage) {
-            return offlinePage;
-          }
-        }
-
-        // Cache same-origin files we didn't pre-cache (e.g. post images)
-        // so they are available on the next offline visit.
-        if (networkResponse.ok && new URL(event.request.url).origin === self.location.origin) {
-          try {
-            const cache = await caches.open(CACHE_NAME);
-            await cache.put(event.request, networkResponse.clone());
-          } catch (cacheError) {
-            // A failed cache write should not break the response we already have.
-            console.warn('[Silent Signal SW] Could not cache file:', event.request.url, cacheError);
-          }
-        }
-
-        return networkResponse;
-      } catch (error) {
-        // 3. No cache and no network.
-        if (event.request.mode === 'navigate') {
-          const offlinePage = await caches.match('./offline.html');
-          if (offlinePage) {
-            return offlinePage;
-          }
-        }
-        console.warn('[Silent Signal SW] Request failed and no offline fallback:', event.request.url);
-        return new Response('Offline', { status: 503, statusText: 'Offline' });
-      }
-    })()
-  );
+  event.respondWith(handleFile(request));
 });
+
+// Pages: use the cached copy (ignoring ?id= style query strings),
+// fall back to the network, then to the offline page.
+async function handlePage(request) {
+  const cache = await caches.open(CACHE_NAME);
+  const cached = await cache.match(request, { ignoreSearch: true });
+  if (cached) return cached;
+  try {
+    const response = await fetch(request);
+    if (response.ok) return response;
+    return (await cache.match('./offline.html')) || response;
+  } catch (error) {
+    return (await cache.match('./offline.html')) ||
+      new Response('Offline', { status: 503, statusText: 'Offline' });
+  }
+}
+
+// Files: cache first. Static files we didn't pre-cache (for example a new
+// image) are saved for next time. Nothing else is stored.
+async function handleFile(request) {
+  const cache = await caches.open(CACHE_NAME);
+  const cached = await cache.match(request);
+  if (cached) return cached;
+  try {
+    const response = await fetch(request);
+    if (response.ok && response.type === 'basic' && STATIC_DESTINATIONS.includes(request.destination)) {
+      cache.put(request, response.clone()).catch((error) => {
+        console.warn('[Silent Signal SW] Could not cache file:', request.url, error);
+      });
+    }
+    return response;
+  } catch (error) {
+    console.warn('[Silent Signal SW] Offline and not cached:', request.url);
+    return new Response('Offline', { status: 503, statusText: 'Offline' });
+  }
+}

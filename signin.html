@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#5b63b7">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" type="image/png" sizes="96x96" href="icons/icon-96.png">
+    <link rel="apple-touch-icon" href="icons/icon-192.png">
+    <title>Sign In - Silent Signal</title>
+    <link href="vendor/material-icons.css" rel="stylesheet">
+    <link rel="stylesheet" href="vendor/materialize.min.css">
+    <link rel="stylesheet" href="vendor/fonts.css">
+    <link rel="stylesheet" href="css/style.css">
+</head>
+
+<body>
+
+    <!-- navbar -->
+    <nav class="nav-color">
+        <div class="nav-wrapper container">
+            <a href="index.html" class="brand-logo"><svg class="mark" viewBox="0 0 40 40">
+                    <circle cx="20" cy="20" r="19" fill="none" stroke="#5b63b7" stroke-width="1.5" />
+                    <circle cx="20" cy="20" r="11" fill="none" stroke="#5b63b7" stroke-width="1.5" opacity=".6" />
+                    <circle cx="20" cy="20" r="4" fill="#5b63b7" />
+                </svg>Silent Signal</a>
+            <a href="#" data-target="mobile-nav" class="sidenav-trigger"><i class="material-icons">menu</i></a>
+            <ul class="right hide-on-med-and-down">
+                <li><a href="index.html">Feed</a></li>
+                <li><a href="submit.html">Submit</a></li>
+                <li><a href="about.html">Guidelines</a></li>
+                <li class="account-nav active"><a href="signin.html">Sign in</a></li>
+            </ul>
+        </div>
+    </nav>
+
+    <!-- mobile menu -->
+    <ul class="sidenav" id="mobile-nav">
+        <li><a href="index.html"><i class="material-icons">dynamic_feed</i>Feed</a></li>
+        <li><a href="submit.html"><i class="material-icons">edit</i>Submit</a></li>
+        <li><a href="about.html"><i class="material-icons">gavel</i>Guidelines</a></li>
+        <li class="account-nav"><a href="signin.html"><i class="material-icons">login</i>Sign in</a></li>
+    </ul>
+
+    <main>
+        <div class="header">
+            <div class="container">
+                <h3>Sign in</h3>
+                <p>Your account keeps your reports private and lets you open them on any device.</p>
+            </div>
+        </div>
+
+        <div class="container">
+            <div class="row">
+                <div class="col s12 m10 offset-m1 l6 offset-l3">
+
+                    <div class="auth-card" data-auth="loading">
+                        <span class="mini-spinner" aria-hidden="true"></span>
+                        <p role="status">Checking your sign-in...</p>
+                    </div>
+
+                    <!-- already signed in -->
+                    <div class="card" data-auth="signed-in" hidden>
+                        <div class="card-content center-align">
+                            <i class="material-icons big-check" aria-hidden="true">verified_user</i>
+                            <span class="card-title">You're signed in</span>
+                            <p>Signed in as <strong data-user-email></strong>.</p>
+                            <p class="muted">Your reports are available on this device, even offline.</p>
+                        </div>
+                        <div class="card-action center-align">
+                            <a href="submit.html" class="btn">Go to my reports</a>
+                            <a href="#!" class="btn-flat sign-out-link">Sign out</a>
+                        </div>
+                    </div>
+
+                    <!-- signed out: sign in or create an account -->
+                    <div class="card auth-forms" data-auth="signed-out" hidden>
+                        <div class="card-tabs">
+                            <ul class="tabs tabs-fixed-width">
+                                <li class="tab"><a class="active" href="#signin-tab">Sign in</a></li>
+                                <li class="tab"><a href="#signup-tab">Create account</a></li>
+                            </ul>
+                        </div>
+                        <div class="card-content">
+                            <div id="signin-tab">
+                                <form id="signin-form" novalidate>
+                                    <div class="input-field">
+                                        <input id="signin-email" name="email" type="email" autocomplete="email" required>
+                                        <label for="signin-email">Email</label>
+                                    </div>
+                                    <div class="input-field">
+                                        <input id="signin-password" name="password" type="password" autocomplete="current-password" required>
+                                        <label for="signin-password">Password</label>
+                                    </div>
+                                    <p class="form-error" role="alert" hidden></p>
+                                    <button type="submit" class="btn btn-block">Sign in</button>
+                                    <p class="small-links"><a href="#!" id="reset-password">Forgot password?</a></p>
+                                </form>
+                            </div>
+                            <div id="signup-tab">
+                                <form id="signup-form" novalidate>
+                                    <div class="input-field">
+                                        <input id="signup-email" name="email" type="email" autocomplete="email" required>
+                                        <label for="signup-email">Email</label>
+                                        <span class="helper-text">Used only to sign in. It is never shown on reports.</span>
+                                    </div>
+                                    <div class="input-field">
+                                        <input id="signup-password" name="password" type="password" autocomplete="new-password" minlength="6" required>
+                                        <label for="signup-password">Password</label>
+                                        <span class="helper-text">At least 6 characters.</span>
+                                    </div>
+                                    <div class="input-field">
+                                        <input id="signup-confirm" name="confirm" type="password" autocomplete="new-password" minlength="6" required>
+                                        <label for="signup-confirm">Confirm password</label>
+                                    </div>
+                                    <p class="form-error" role="alert" hidden></p>
+                                    <button type="submit" class="btn btn-block">Create account</button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card privacy-notice">
+                        <div class="card-content">
+                            <i class="material-icons">shield</i>
+                            <p>Signing in needs an internet connection. After that, you can create, edit, and delete
+                                reports offline, and they sync when you reconnect. Signing out clears your reports
+                                from the screen, and other accounts on this browser cannot see them.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- footer -->
+    <footer class="page-footer nav-color">
+        <div class="container">
+            <p>Silent Signal - INF 654 PWA Project</p>
+            <p><a href="https://github.com/ebrown-4/silent-signal">GitHub Repository</a>
+                <a href="#!" class="install-link" hidden>Install the app</a></p>
+        </div>
+        <div class="footer-copyright">
+            <div class="container">© 2026 Silent Signal</div>
+        </div>
+    </footer>
+
+    <script src="vendor/materialize.min.js"></script>
+    <script src="js/app.js"></script>
+    <!-- Firebase Authentication -->
+    <script type="module" src="js/session.js"></script>
+</body>
+
+</html>
