@@ -213,6 +213,6 @@ using the Firebase Emulator Suite. All of it passed.
 
 ## AI Use
 
-I used Perplexity AI to help develop and debug the code, write tests, and work
+I used an AI assistant to help develop and debug the code, write tests, and work
 through areas I was unsure about. The app idea, design choices, and site content
 are my own.
