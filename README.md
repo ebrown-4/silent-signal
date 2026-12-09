@@ -12,6 +12,8 @@ the owner can ever see them.
 
 **Live app:** https://ebrown-4.github.io/silent-signal/
 
+**Video demo:** https://youtu.be/btGwMLd_Odw
+
 ## Features
 
 - Sign in, create an account, reset a password, and sign out (Firebase Authentication)
