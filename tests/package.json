@@ -6,7 +6,7 @@
     "test:rules": "firebase emulators:exec --only firestore --project demo-silent-signal \"node --test rules.test.mjs\""
   },
   "devDependencies": {
-    "@firebase/rules-unit-testing": "^4.0.0",
-    "firebase": "^11.0.0"
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.5.1"
   }
 }
